@@ -4,11 +4,14 @@
 
 The Task error diagnostic reporting system records failures that prevent a Node from completing a Task accepted from Relay. It applies to all Task types, including image generation, language-model, and fine-tuning Tasks.
 
+Protocol classification, `report_task_error`, and creator-visible protocol `error_message` are specified in `docs/task_error_reporting.md`. Relay diagnostic storage is specified in the Relay `docs/task_error_diagnostic.md` document.
+
 Diagnostic reporting is separate from the Task protocol:
 
 - A diagnostic report MUST NOT change Task status, QoS, settlement, validation, refund, invalidation, or slashing behavior.
-- The existing protocol error report MUST remain limited to `TaskInvalid`.
+- The protocol error report MUST remain limited to `TaskInvalid`, as specified in `docs/task_error_reporting.md`.
 - All other failures MUST retain their existing safe Relay timeout behavior.
+- Diagnostic `message` and `stack_trace` MUST NOT substitute for the protocol `error_message` field.
 
 ## Error Reporting Rules
 
@@ -16,7 +19,7 @@ The Node MUST report the following cases:
 
 | Error type | Condition | Stack trace content | Task protocol behavior |
 |---|---|---|---|
-| `TaskInvalid` | Worker returns an error caused by invalid Task arguments | Original Worker traceback | Keep the existing `report_task_error` protocol action and also create a diagnostic report |
+| `TaskInvalid` | Worker returns an error caused by invalid Task arguments | Original Worker traceback | Keep the protocol `report_task_error` action (including protocol `error_message`) specified in `docs/task_error_reporting.md`, and also create a diagnostic report |
 | `TaskExecutionError` | Worker returns any other Task execution error | Original Worker traceback | Do not send a protocol error; allow Relay timeout handling |
 | `TaskDownloadError` | A foreground model download for the Task fails | Original download Worker traceback and Server exception chain | Do not start Task execution; allow Relay timeout handling |
 | `NodeTaskExecutionError` | Node fails while preparing, dispatching, or processing the Task or its result | Original Node traceback | Preserve the existing safe Task failure behavior |
@@ -33,7 +36,7 @@ Warnings and error log messages that do not correspond to a raised exception or 
 
 ## Worker Errors
 
-The Worker already returns Task execution exceptions to the Node as structured error results containing the complete traceback. The Node MUST report that traceback directly and MUST NOT parse Worker log files.
+The Worker returns Task execution failures to the Node as structured error results that include `error_type`, `message`, and `traceback` as specified in `docs/task_error_reporting.md`. Protocol classification MUST use `error_type`. Diagnostic reports MUST preserve the Worker `traceback` when one exists and MUST NOT parse Worker log files.
 
 When a foreground download fails, the report MUST use the parent Relay Task ID Commitment rather than the download job's local identifier.
 

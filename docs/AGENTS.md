@@ -2,9 +2,10 @@
 ## Document Index
 
 - `task-system-design.md`: The components involved in task handling on the node (reconcile loop, worker manager, relay client, event watcher, worker process, perceptual hash extension), their responsibilities, the background and foreground model-download paths, and all non-protocol failure handling: worker process health and restarts, relay communication failures, and containment of unexpected exceptions.
-- `task-lifecycle.md`: The business-level lifecycle of an inference task: foreground download of non-base models before inference, error classification (`TaskInvalid` vs `TaskExecutionError`), the condition-to-action rules the reconcile loop applies at each relay task status, convergence rules, relay-owned task timeout, and the full task flow to terminal statuses.
-- `result-scoring.md`: How `crynux_server` computes task scores from final on-disk result files across image, LLM, video, and LoRA tasks, why perceptual hashing uses the `imhash` Go C extension to guarantee bit-level compatibility with Relay `UploadResult` verification, and the canonical `yuv420p` luma and PCM extraction rules for video tasks.
-- `task_error_report.md`: The diagnostic reporting contract for task execution failures: Worker traceback preservation, reasoned cancellation classification, local JSON persistence, automatic and manual reporting, Relay authentication and storage, Admin filtering, and complete error-to-report rules.
+- `task-lifecycle.md`: Business-level inference-task lifecycle: condition-to-action rules, convergence, Relay-owned timeout, and task flow to terminal statuses.
+- `task_error_reporting.md`: Protocol failure classification, structured Worker error results, `report_task_error`, and protocol `error_message`.
+- `result-scoring.md`: How `crynux_server` computes task scores from on-disk result files for Relay-compatible verification.
+- `task_error_diagnostic.md`: Diagnostic reporting for task execution failures: local persistence, Relay upload, and Admin query.
 - `state-tracking.md`: How the node stays consistent with the relay through two channels: the authoritative current-state query system, including task-scoped model requirements, and the event system for background base-model pre-download commands and display hints, including delivery guarantees, recovery after a node restart, and rules for adding new behavior on either channel.
 - `node-slashed.md`: How the node handles a relay `NodeSlashed` event: the local `slashed` state, status synchronization, WebUI behavior, restart and manual start after slash, and task and worker behavior.
 - `model_predownload.md`: How the node handles relay `DownloadModel` events as background base-model pre-download tasks: the download task lifecycle and state machine, retry and backoff policy, deadline behavior, re-trigger behavior, reporting, and persistence and recovery.
@@ -28,13 +29,11 @@ When updating documentation files:
    - Logical relationship with existing sections
    - Document flow and narrative
    - Where readers would naturally expect to find the information
-3. Integrate new content naturally into existing sections when possible:
-   - Add as a paragraph within a relevant section
-   - Extend an existing list or table
-   - Add as a subsection under an appropriate parent section
-   - Distribute across multiple sections if a feature affects different parts of the document
+3. Integrate new content into the dedicated normative section that owns the topic
 4. Do NOT simply create a new top-level section and place all new content there
 5. Only create a new section if the topic is truly distinct from all existing content
+6. Do NOT introduce a new feature by appending it to an example list, an illustrative phrase, an index blurb, an overview paragraph, or any other summary-style text. Write the full contract in the dedicated document or section that owns the topic. Update a summary or index line only when that line's own wording must change to stay accurate, and keep it as a short pointer rather than a growing feature catalog
+7. Overview paragraphs and document introductions MUST describe the document's own scope. They MUST NOT list every related specialty document or restate specialty-topic rules. Link to a dedicated document only when the reader needs that pointer to navigate, and keep the pointer short
 
 Write documentation as a specification.
 
