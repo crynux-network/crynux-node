@@ -44,7 +44,10 @@ class Relay(ABC):
 
     @abstractmethod
     async def report_task_error(
-        self, task_id_commitment: bytes, task_error: TaskError
+        self,
+        task_id_commitment: bytes,
+        task_error: TaskError,
+        error_message: str = "",
     ): ...
 
     @abstractmethod

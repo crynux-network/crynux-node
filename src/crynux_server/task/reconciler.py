@@ -5,6 +5,7 @@ import shutil
 import time
 import traceback
 from datetime import datetime, timezone
+from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional
 
 from anyio import fail_after, get_cancelled_exc_class, sleep, to_thread
@@ -36,7 +37,11 @@ _logger = logging.getLogger(__name__)
 # manager's watchdog restarts a hung worker
 EXECUTION_DEADLINE_DELAY = 10
 
-ExecutionOutcome = Literal["success", "invalid", "failed", "cancelled"]
+
+@dataclass(frozen=True)
+class ExecutionOutcome:
+    kind: Literal["success", "invalid", "failed", "cancelled"]
+    error_message: str = ""
 
 _CLOSED_STATUSES = frozenset(
     [
@@ -261,9 +266,9 @@ class TaskReconciler(object):
             outcome = self._execution_outcomes.get(task_id)
             if outcome is None:
                 await self._execute(state, task)
-            elif outcome == "invalid":
-                await self._report_error(state)
-            elif outcome in ("failed", "cancelled"):
+            elif outcome.kind == "invalid":
+                await self._report_error(state, outcome.error_message)
+            elif outcome.kind in ("failed", "cancelled"):
                 # Stay silent: the relay's timeout processor aborts the task
                 await self._close_task(state, models.InferenceTaskStatus.EndAborted)
         elif status == models.InferenceTaskStatus.ScoreReady:
@@ -308,12 +313,15 @@ class TaskReconciler(object):
             state.checkpoint = checkpoint
             state.execution_dtype = execution_dtype
             await self.cache.dump(state)
-            self._execution_outcomes[task_id] = "success"
+            self._execution_outcomes[task_id] = ExecutionOutcome(kind="success")
             _logger.info(f"Task {task_id_hex} execution success")
         except TaskInvalid as e:
             _logger.exception(e)
             _logger.error(f"Task {task_id_hex} is invalid, will report the task error")
-            self._execution_outcomes[task_id] = "invalid"
+            self._execution_outcomes[task_id] = ExecutionOutcome(
+                kind="invalid",
+                error_message=e.protocol_message,
+            )
             await self._capture_diagnostic(
                 task_id,
                 original_task_args,
@@ -324,12 +332,12 @@ class TaskReconciler(object):
             )
         except TaskCancelled as e:
             _logger.error(f"Task {task_id_hex} execution is cancelled")
-            self._execution_outcomes[task_id] = "cancelled"
+            self._execution_outcomes[task_id] = ExecutionOutcome(kind="cancelled")
             await self._capture_cancellation(task_id, original_task_args, e)
         except TaskExecutionError as e:
             _logger.exception(e)
             _logger.error(f"Task {task_id_hex} execution failed")
-            self._execution_outcomes[task_id] = "failed"
+            self._execution_outcomes[task_id] = ExecutionOutcome(kind="failed")
             cause = e.__cause__
             if isinstance(cause, TaskCancelled):
                 await self._capture_cancellation(task_id, original_task_args, cause)
@@ -368,7 +376,7 @@ class TaskReconciler(object):
         except Exception as e:
             _logger.exception(e)
             _logger.error(f"Node failed while executing task {task_id_hex}")
-            self._execution_outcomes[task_id] = "failed"
+            self._execution_outcomes[task_id] = ExecutionOutcome(kind="failed")
             await self._capture_diagnostic(
                 task_id,
                 original_task_args,
@@ -562,11 +570,14 @@ class TaskReconciler(object):
                     f"Task {task_id_hex} auxiliary model download failed"
                 ) from e
 
-    async def _report_error(self, state: models.InferenceTaskState):
+    async def _report_error(
+        self, state: models.InferenceTaskState, error_message: str = ""
+    ):
         task_id = bytes(state.task_id_commitment)
         await self.relay.report_task_error(
             task_id_commitment=task_id,
             task_error=models.TaskError.ParametersValidationFailed,
+            error_message=error_message,
         )
         _logger.info(f"Reported the error of task {HexBytes(task_id).hex()}")
 

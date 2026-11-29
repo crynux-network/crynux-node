@@ -1,4 +1,3 @@
-import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -83,6 +82,13 @@ class TaskError(Exception):
 class TaskInvalid(TaskError):
     error_type = "TaskInvalid"
 
+    def __init__(
+        self, msg: str, gpu_count: int = 0, protocol_message: str = ""
+    ):
+        super().__init__(msg, gpu_count=gpu_count)
+        # Creator-visible protocol error_message from the Worker result message.
+        self.protocol_message = protocol_message or "Task args invalid"
+
 
 class TaskExecutionError(TaskError):
     error_type = "TaskExecutionError"
@@ -90,12 +96,3 @@ class TaskExecutionError(TaskError):
 
 class TaskDownloadError(TaskExecutionError):
     error_type = "TaskDownloadError"
-
-
-def is_task_invalid(stdout: str) -> bool:
-    pattern = re.compile(r"Task args invalid")
-    return pattern.search(stdout) is not None
-
-
-def is_model_not_downloaded(stdout: str) -> bool:
-    return "Task model not downloaded" in stdout

@@ -94,8 +94,11 @@ class FakeRelay:
             raise RelayError(400, "getTask", TASK_NOT_FOUND_MSG)
         return make_relay_task(task_id, self.statuses[task_id])
 
-    async def report_task_error(self, task_id_commitment: bytes, task_error):
+    async def report_task_error(
+        self, task_id_commitment: bytes, task_error, error_message: str = ""
+    ):
         task_id = bytes(task_id_commitment)
+        self.last_error_message = error_message
 
         def apply():
             self.statuses[task_id] = models.InferenceTaskStatus.ErrorReported
@@ -549,7 +552,13 @@ async def test_invalid_task_reports_error():
     relay = FakeRelay()
     relay.pointer = TASK_ID_1
     relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
-    reconciler = make_reconciler(relay, worker_result=TaskInvalid("Task args invalid"))
+    reconciler = make_reconciler(
+        relay,
+        worker_result=TaskInvalid(
+            "traceback",
+            protocol_message="The selected pipeline does not support strength",
+        ),
+    )
 
     await cycle(reconciler)
     assert reconciler.execute_calls == 1
@@ -557,6 +566,9 @@ async def test_invalid_task_reports_error():
     # Started + TaskInvalid outcome -> report the task error
     await cycle(reconciler)
     assert relay.calls["report_task_error"] == 1
+    assert relay.last_error_message == (
+        "The selected pipeline does not support strength"
+    )
     assert relay.calls["submit_task_score"] == 0
     assert relay.statuses[TASK_ID_1] == models.InferenceTaskStatus.ErrorReported
 

@@ -161,18 +161,34 @@ class WebRelay(Relay):
         return RelayTask.model_validate(data)
 
     @_web_relay_restart_pool_error
-    async def report_task_error(self, task_id_commitment: bytes, task_error: TaskError):
+    async def report_task_error(
+        self,
+        task_id_commitment: bytes,
+        task_error: TaskError,
+        error_message: str = "",
+    ):
         task_id_commitment_hex = HexBytes(task_id_commitment).hex()
-        input = {"task_id_commitment": task_id_commitment_hex, "task_error": task_error}
+        input = {
+            "task_id_commitment": task_id_commitment_hex,
+            "task_error": task_error,
+        }
+        body = {
+            "task_error": task_error,
+            "timestamp": None,
+            "signature": None,
+        }
+        # Omit empty error_message so signatures stay compatible with Relay
+        # omitempty verification used by legacy Nodes.
+        if error_message:
+            input["error_message"] = error_message
+            body["error_message"] = error_message
         timestamp, signature = self.signer.sign(input)
+        body["timestamp"] = timestamp
+        body["signature"] = signature
 
         resp = await self.client.post(
             f"/v1/inference_tasks/{task_id_commitment_hex}/task_error",
-            json={
-                "task_error": task_error,
-                "timestamp": timestamp,
-                "signature": signature,
-            },
+            json=body,
         )
         resp = _process_resp(resp, "reportTaskError")
 

@@ -43,14 +43,23 @@ def make_task_input(task_id: str = TASK_ID) -> TaskInput:
 
 
 def make_task_result(
-    status: str, traceback: str = "", execution_dtype: str | None = None
+    status: str,
+    traceback: str = "",
+    execution_dtype: str | None = None,
+    error_type: str | None = None,
+    message: str = "",
 ) -> TaskResult:
     if status == "success":
         result = SuccessResult(
             status="success", execution_dtype=execution_dtype
         )
     else:
-        result = ErrorResult(status="error", traceback=traceback)
+        result = ErrorResult(
+            status="error",
+            traceback=traceback,
+            error_type=error_type,
+            message=message,
+        )
     return TaskResult(task_name="inference", task_id_commitment=TASK_ID, result=result)
 
 
@@ -98,7 +107,13 @@ async def test_execution_error_result_restarts_worker_immediately(worker_manager
     worker_id, fut = await dispatch_task(worker_manager)
 
     await worker_manager.report_task_result(
-        worker_id, make_task_result("error", "CUDA error: device-side assert triggered")
+        worker_id,
+        make_task_result(
+            "error",
+            "CUDA error: device-side assert triggered",
+            error_type="execution_error",
+            message="CUDA error: device-side assert triggered",
+        ),
     )
     with pytest.raises(TaskExecutionError):
         await fut.get()
@@ -112,10 +127,20 @@ async def test_task_invalid_result_does_not_restart_worker(worker_manager):
     worker_id, fut = await dispatch_task(worker_manager)
 
     await worker_manager.report_task_result(
-        worker_id, make_task_result("error", "Task args invalid")
+        worker_id,
+        make_task_result(
+            "error",
+            "TaskInvalid: The selected pipeline does not support strength",
+            error_type="task_invalid",
+            message="The selected pipeline does not support strength",
+        ),
     )
-    with pytest.raises(TaskInvalid):
+    with pytest.raises(TaskInvalid) as exc_info:
         await fut.get()
+    assert (
+        exc_info.value.protocol_message
+        == "The selected pipeline does not support strength"
+    )
 
     await sleep(0.1)
     assert worker_manager.restart_calls == 0
@@ -218,7 +243,10 @@ async def test_model_not_downloaded_result_does_not_restart_worker(worker_manage
     await worker_manager.report_task_result(
         worker_id,
         make_task_result(
-            "error", "sd_task.ModelNotDownloaded: Task model not downloaded"
+            "error",
+            "sd_task.ModelNotDownloaded: Task model not downloaded",
+            error_type="model_not_downloaded",
+            message="Task model not downloaded",
         ),
     )
     # The protocol path still sees an execution error

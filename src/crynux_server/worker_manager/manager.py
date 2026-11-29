@@ -21,8 +21,6 @@ from .error import (
     TaskDownloadError,
     TaskExecutionError,
     TaskInvalid,
-    is_model_not_downloaded,
-    is_task_invalid,
 )
 from .exchange import TaskExchange
 from .task import TaskFuture
@@ -478,10 +476,24 @@ class WorkerManager(object):
                 elif result.result.status == "error":
                     err_msg = result.result.traceback
                     gpu_count = result.result.gpu_count
+                    worker_error_type = result.result.error_type or "execution_error"
+                    worker_message = result.result.message
                     if result.task_name == "inference":
-                        if is_task_invalid(err_msg):
-                            fut.set_error(TaskInvalid(err_msg, gpu_count=gpu_count))
+                        if worker_error_type == "task_invalid":
+                            fut.set_error(
+                                TaskInvalid(
+                                    err_msg,
+                                    gpu_count=gpu_count,
+                                    protocol_message=worker_message
+                                    or "Task args invalid",
+                                )
+                            )
+                        elif worker_error_type == "download_error":
+                            fut.set_error(
+                                TaskDownloadError(err_msg, gpu_count=gpu_count)
+                            )
                         else:
+                            # model_not_downloaded, execution_error, and unknown
                             fut.set_error(
                                 TaskExecutionError(err_msg, gpu_count=gpu_count)
                             )
@@ -493,15 +505,13 @@ class WorkerManager(object):
             if fut.done():
                 del self._task_futures[task_id_commitment]
 
-        # Restart policy applies to the inference worker only. A model
-        # not downloaded failure does not indicate an unhealthy worker, so
-        # it never triggers a restart
+        # Restart only for inference execution_error. task_invalid and
+        # model_not_downloaded leave the worker process running.
         if (
             self.role == "inference"
             and result.task_name == "inference"
             and result.result.status == "error"
-            and not is_task_invalid(result.result.traceback)
-            and not is_model_not_downloaded(result.result.traceback)
+            and (result.result.error_type or "execution_error") == "execution_error"
         ):
             self._spawn_restart(
                 reason=f"task {task_id_commitment} failed with an execution error"

@@ -60,6 +60,19 @@ class SuccessResult(BaseModel):
 
 class ErrorResult(BaseModel):
     status: Literal["error"]
+    # Closed set from the Worker. Absent on legacy Workers; Node maps that
+    # case to execution_error (silent timeout).
+    error_type: Optional[
+        Literal[
+            "task_invalid",
+            "model_not_downloaded",
+            "execution_error",
+            "download_error",
+        ]
+    ] = None
+    # Human-readable failure explanation. For task_invalid this becomes the
+    # protocol error_message on report_task_error.
+    message: str = ""
     traceback: str
     # GPUs actually used for this failed task. Absent/0 means the Worker did
     # not report an executed count (legacy workers or no-result cancellations).
