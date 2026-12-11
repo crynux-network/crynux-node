@@ -34,8 +34,13 @@ apt-get update
 apt-get -y install --no-install-recommends cuda-toolkit-12-3
 rm -f cuda-repo-ubuntu2204-12-3-local_12.3.1-545.23.08-1_amd64.deb
 
+curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF23C5A6CF475977595C89F51BA6932366A755776' -o /etc/apt/keyrings/deadsnakes.asc
+echo 'deb [signed-by=/etc/apt/keyrings/deadsnakes.asc] https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu jammy main' > /etc/apt/sources.list.d/deadsnakes.list
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3.14 python3.14-venv python3.14-dev
+
 echo "[Build] Setting up main application venv in /app..."
-python3.10 -m venv /app/venv
+python3.14 -m venv /app/venv
 /app/venv/bin/pip install --no-cache-dir -r requirements_docker.txt
 export CGO_ENABLED="1"
 export PATH="/usr/local/go/bin:${PATH}"
@@ -43,7 +48,7 @@ export PATH="/usr/local/go/bin:${PATH}"
 
 echo "[Build] Setting up worker venv in /app..."
 mkdir -p /app/worker
-python3.10 -m venv /app/worker/venv
+python3.14 -m venv /app/worker/venv
 
 cd stable-diffusion-task
 /app/worker/venv/bin/pip install --no-cache-dir -r requirements_cuda.txt

@@ -38,10 +38,6 @@ packages:
     - action: install
       packages:
         # Base dependencies from Dockerfile
-        - python3.10
-        - python3.10-venv
-        - python3.10-dev
-        - python3-pip
         - curl
         - build-essential
         - libssl-dev
@@ -74,6 +70,6 @@ actions:
       #!/bin/sh
       set -eux
       echo "Cleaning up build-time packages..."
-      apt-get remove --purge -y build-essential python3.10-dev libssl-dev libffi-dev curl wget git gnupg nodejs
+      apt-get remove --purge -y build-essential python3.14-dev libssl-dev libffi-dev curl wget git gnupg nodejs
       apt-get autoremove -y
       apt-get clean

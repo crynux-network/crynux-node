@@ -28,6 +28,6 @@ class Signer(object):
 
         data_hash = Web3.keccak(input_bytes + t_bytes)
 
-        res = bytearray(self.account.signHash(data_hash).signature)
+        res = bytearray(self.account.unsafe_sign_hash(data_hash).signature)
         res[-1] -= 27
         return timestamp, "0x" + res.hex()

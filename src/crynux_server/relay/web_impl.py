@@ -88,7 +88,7 @@ class WebRelay(Relay):
         task_args: str,
         checkpoint_dir: Optional[str] = None,
     ) -> RelayTask:
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input: Dict[str, Any] = {
             "task_id_commitment": task_id_commitment_hex,
             "task_args": task_args,
@@ -126,7 +126,7 @@ class WebRelay(Relay):
     async def get_checkpoint(
         self, task_id_commitment: bytes, result_checkpoint_dir: str
     ):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {"task_id_commitment": task_id_commitment_hex}
         timestamp, signature = self.signer.sign(input)
 
@@ -147,7 +147,7 @@ class WebRelay(Relay):
 
     @_web_relay_restart_pool_error
     async def get_task(self, task_id_commitment: bytes) -> RelayTask:
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {"task_id_commitment": task_id_commitment_hex}
         timestamp, signature = self.signer.sign(input)
 
@@ -167,7 +167,7 @@ class WebRelay(Relay):
         task_error: TaskError,
         error_message: str = "",
     ):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {
             "task_id_commitment": task_id_commitment_hex,
             "task_error": task_error,
@@ -225,8 +225,8 @@ class WebRelay(Relay):
         score: bytes,
         execution_dtype: Optional[str] = None,
     ):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
-        score_hex = HexBytes(score).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
+        score_hex = HexBytes(score).to_0x_hex()
         input: Dict[str, Any] = {
             "task_id_commitment": task_id_commitment_hex,
             "score": score_hex,
@@ -255,7 +255,7 @@ class WebRelay(Relay):
         file_paths: List[str],
         checkpoint_dir: Optional[str] = None,
     ):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {"task_id_commitment": task_id_commitment_hex}
         timestamp, signature = self.signer.sign(input)
 
@@ -291,7 +291,7 @@ class WebRelay(Relay):
 
     @_web_relay_restart_pool_error
     async def get_result(self, task_id_commitment: bytes, index: int, dst: BinaryIO):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {"task_id_commitment": task_id_commitment_hex, "index": str(index)}
         timestamp, signature = self.signer.sign(input)
 
@@ -310,7 +310,7 @@ class WebRelay(Relay):
     async def get_result_checkpoint(
         self, task_id_commitment: bytes, result_checkpoint_dir: str
     ):
-        task_id_commitment_hex = HexBytes(task_id_commitment).hex()
+        task_id_commitment_hex = HexBytes(task_id_commitment).to_0x_hex()
         input = {"task_id_commitment": task_id_commitment_hex}
         timestamp, signature = self.signer.sign(input)
 

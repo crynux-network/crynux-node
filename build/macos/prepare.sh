@@ -29,9 +29,9 @@ fi
 export SYSTEM_VERSION_COMPAT=0
 
 # Must use arm64 version of Python
-# CONDA_SUBDIR=osx-arm64 conda create -n crynux python=3.10
-# python > 3.10.2 is required
-arch=$(python3.10 -c "import platform;print(platform.uname())")
+# CONDA_SUBDIR=osx-arm64 conda create -n crynux python=3.14
+# Python 3.14 is required
+arch=$(python3.14 -c "import platform;print(platform.uname())")
 if [[ $arch == *"x86_64"* ]]; then
   echo "Please use the python in arm64 arch"
   exit 1
@@ -92,7 +92,7 @@ echo "[Prepare] WebUI build completed"
 echo "[Prepare] Preparing the server..."
 
 cd $WORK_DIR
-python3.10 -m venv venv
+python3.14 -m venv venv
 export PATH="$WORK_DIR/venv/bin:${PATH}"
 mkdir "$WORK_DIR/crynux-node"
 cd "$WORK_DIR/crynux-node"
@@ -117,7 +117,7 @@ cd $WORK_DIR
 mkdir "$WORK_DIR/worker"
 cp $GIT_DIR/crynux-worker/crynux_worker_process.py worker/
 
-python3.10 -m venv worker/venv
+python3.14 -m venv worker/venv
 source "$WORK_DIR/worker/venv/bin/activate"
 pip install pyinstaller==6.22.3
 

@@ -79,7 +79,7 @@ async def set_account(input: Annotated[PrivkeyInput, Body()]):
                 await to_thread.run_sync(
                     Account.decrypt, input.keystore, input.passphrase.get_secret_value()
                 )
-            ).hex()
+            ).to_0x_hex()
         except get_cancelled_exc_class():
             raise
         except Exception as e:
@@ -98,7 +98,7 @@ class AccountWithKey(BaseModel):
 async def create_account():
     acct = Account.create()
     address: str = acct.address
-    privkey: str = acct.key.hex()
+    privkey: str = acct.key.to_0x_hex()
     await set_privkey(privkey=privkey)
 
     return AccountWithKey(address=address, key=privkey)

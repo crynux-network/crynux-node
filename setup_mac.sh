@@ -4,14 +4,14 @@
 export SYSTEM_VERSION_COMPAT=0
 
 # Must use arm64 version of Python
-# python > 3.10.2 is required
+# python 3.14 is required
 PYTHON_CMD=""
 for cmd in python3 python; do
     if command -v "$cmd" &> /dev/null; then
         "$cmd" -c "
 import sys
 version = sys.version_info
-if not (version.major == 3 and (version.minor > 10 or (version.minor == 10 and version.micro > 2))):
+if version[:2] < (3, 14):
     sys.exit(1)
 "
         if [ $? -eq 0 ]; then
@@ -22,8 +22,8 @@ if not (version.major == 3 and (version.minor > 10 or (version.minor == 10 and v
 done
 
 if [ -z "$PYTHON_CMD" ]; then
-    echo "Python > 3.10.2 is required."
-    echo "Could not find a compatible python version. Please install python > 3.10.2 and make sure it is in your PATH as 'python' or 'python3'."
+    echo "Python 3.14 is required."
+    echo "Could not find a compatible python version. Please install python 3.14 and make sure it is in your PATH as 'python' or 'python3'."
     exit 1
 fi
 

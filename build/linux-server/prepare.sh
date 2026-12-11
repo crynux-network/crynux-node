@@ -51,7 +51,7 @@ cp -R "$GIT_DIR/src/webui/dist" "$WORK_DIR/webui/dist"
 
 # 2. Prepare the server
 cd $WORK_DIR
-python3.10 -m venv venv
+python3.14 -m venv venv
 export PATH="$WORK_DIR/venv/bin:${PATH}"
 mkdir "$WORK_DIR/crynux-node"
 cd "$WORK_DIR/crynux-node"
@@ -73,9 +73,9 @@ cd $WORK_DIR
 mkdir "$WORK_DIR/worker"
 cp $GIT_DIR/crynux-worker/crynux_worker_process.py worker/
 
-python3.10 -m venv worker/venv
+python3.14 -m venv worker/venv
 source "$WORK_DIR/worker/venv/bin/activate"
-pip install pyinstaller==6.5.0
+pip install pyinstaller==6.22.3
 
 cp -R $GIT_DIR/stable-diffusion-task stable-diffusion-task
 cd stable-diffusion-task

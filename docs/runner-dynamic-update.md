@@ -67,8 +67,8 @@ In other words, it updates files inside the worker runtime package area, not `sr
 Examples:
 
 - Source mode patch path example:
-  - `worker/venv/lib/python3.10/site-packages/crynux_worker/...`
-  - `worker/venv/lib/python3.10/site-packages/gpt_task/...`
+  - `worker/venv/lib/python3.14/site-packages/crynux_worker/...`
+  - `worker/venv/lib/python3.14/site-packages/gpt_task/...`
 - Windows packaged patch path example:
   - `crynux_worker_process/_internal/crynux_worker/...`
   - `crynux_worker_process/_internal/gpt_task/...`

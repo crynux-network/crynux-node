@@ -13,9 +13,8 @@ from anyio import Condition, Lock, move_on_after
 from eth_keys.main import KeyAPI
 from eth_keys.datatypes import PrivateKey, PublicKey
 from eth_typing import ChecksumAddress
-from web3 import AsyncHTTPProvider, AsyncWeb3, WebsocketProviderV2
-from web3.middleware.signing import \
-    async_construct_sign_and_send_raw_middleware
+from web3 import AsyncHTTPProvider, AsyncWeb3, WebSocketProvider
+from web3.middleware import SignAndSendRawMiddlewareBuilder
 from web3.providers.async_base import AsyncBaseProvider
 from websockets import ConnectionClosed
 
@@ -88,7 +87,7 @@ class WebSocketW3Guard(W3Guard):
         w3: AsyncWeb3,
         on_idle: Callable[[int], Awaitable[None]],
         on_close: Callable[[int], Awaitable[None]],
-        provider: WebsocketProviderV2,
+        provider: WebSocketProvider,
     ):
         super().__init__(id, w3, on_idle, on_close)
 
@@ -219,7 +218,7 @@ class W3Pool(object):
             )
         elif self.provider_type == ProviderType.WS:
             ssl_context = ssl.create_default_context(cafile=certifi.where())
-            provider = WebsocketProviderV2(
+            provider = WebSocketProvider(
                 self._provider_path,
                 websocket_kwargs={
                     "open_timeout": self._timeout,
@@ -227,7 +226,7 @@ class W3Pool(object):
                     "ssl": ssl_context,
                 },
             )
-            w3 = AsyncWeb3.persistent_websocket(provider)
+            w3 = AsyncWeb3(provider)
             await w3.provider.connect()
             guard = WebSocketW3Guard(
                 id=self._next_id,
@@ -246,9 +245,7 @@ class W3Pool(object):
                 on_close=self.on_guard_close,
             )
 
-        sign_middleware = await async_construct_sign_and_send_raw_middleware(
-            self._privkey
-        )
+        sign_middleware = SignAndSendRawMiddlewareBuilder.build(self._privkey)
         w3.middleware_onion.add(sign_middleware)
         rate_limit_middleware = await async_construct_rate_limit_middleware(self._rps)
         w3.middleware_onion.add(rate_limit_middleware)

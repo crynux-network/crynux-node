@@ -75,7 +75,7 @@ class TxWaiter(object):
         self.interval = interval
 
     async def _static_call(self, w3: AsyncWeb3):
-        async with catch_tx_revert_error(self.method, self.tx_hash.hex()):
+        async with catch_tx_revert_error(self.method, self.tx_hash.to_0x_hex()):
             tx = await w3.eth.get_transaction(self.tx_hash)
             assert "to" in tx
             assert "from" in tx
@@ -113,12 +113,12 @@ class TxWaiter(object):
                 except TxRevertedError as e:
                     raise e
                 except Exception as e:
-                    _logger.error(f"static_call error when getting revert reason of tx {self.tx_hash.hex()}")
+                    _logger.error(f"static_call error when getting revert reason of tx {self.tx_hash.to_0x_hex()}")
                     _logger.exception(e)
                     raise TxRevertedError(
                         method=self.method,
-                        tx_hash=self.tx_hash.hex(),
-                        reason=f"Unknown revert reason of tx {self.tx_hash.hex()}"
+                        tx_hash=self.tx_hash.to_0x_hex(),
+                        reason=f"Unknown revert reason of tx {self.tx_hash.to_0x_hex()}"
                     ) from e
 
 
@@ -272,7 +272,7 @@ class ContractWrapper(object):
             event = contract.events[event_name]
             event = cast(AsyncContractEvent, event)
             events = await event.get_logs(
-                argument_filters=filter_args, fromBlock=from_block, toBlock=to_block
+                argument_filters=filter_args, from_block=from_block, to_block=to_block
             )
             return list(events)
 

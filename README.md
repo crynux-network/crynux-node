@@ -34,7 +34,7 @@ Instead, set the private key in the config file directly. Or secure the connecti
 
 Make sure you have the following tools installed and accessible in the path
 
-* Python 3.10 (you might need the dev package such as python3.10-dev on Ubuntu)
+* CPython 3.14, including the development headers for the native scoring extension
 * Git
 * Golang 1.21
 * Nodejs

@@ -3,11 +3,15 @@
 
 FROM nvidia/cuda:13.0.3-cudnn-devel-ubuntu22.04 AS builder
 
-RUN apt update && apt install python3.10 python3.10-venv python3.10-dev python3-pip build-essential libssl-dev libffi-dev ffmpeg libsm6 libxext6 -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+RUN apt update && apt install ca-certificates curl build-essential libssl-dev libffi-dev ffmpeg libsm6 libxext6 -y --no-install-recommends && \
+    mkdir -p /etc/apt/keyrings && \
+    curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF23C5A6CF475977595C89F51BA6932366A755776' -o /etc/apt/keyrings/deadsnakes.asc && \
+    echo 'deb [signed-by=/etc/apt/keyrings/deadsnakes.asc] https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu jammy main' > /etc/apt/sources.list.d/deadsnakes.list && \
+    apt update && DEBIAN_FRONTEND=noninteractive apt install python3.14 python3.14-venv python3.14-dev -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-RUN python3 -m venv venv
+RUN python3.14 -m venv venv
 ENV PATH="/app/venv/bin:${PATH}"
 
 COPY stable-diffusion-task/requirements_cuda.txt /tmp/sd_requirements_cuda.txt
@@ -51,8 +55,11 @@ RUN SITE_PACKAGES="$(python -c 'import site; print(site.getsitepackages()[0])')"
 
 FROM nvidia/cuda:13.0.3-cudnn-runtime-ubuntu22.04
 
-# python3.10: venv interpreters resolve to the system Python.
-RUN apt update && apt install python3.10 python3.10-venv -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /etc/apt/keyrings/deadsnakes.asc /etc/apt/keyrings/
+COPY --from=builder /etc/apt/sources.list.d/deadsnakes.list /etc/apt/sources.list.d/
+
+# python3.14: venv interpreters resolve to the system Python.
+RUN apt update && DEBIAN_FRONTEND=noninteractive apt install python3.14 python3.14-venv -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/venv /app/venv
 ENV PATH="/app/venv/bin:${PATH}"

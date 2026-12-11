@@ -56,7 +56,7 @@ def sort_dict(input: Dict[str, Any]) -> Dict[str, Any]:
 
 def get_task_hash(task_args: str):
     res = Web3.keccak(task_args.encode("utf-8"))
-    return res.hex()
+    return res.to_0x_hex()
 
 
 def get_os():

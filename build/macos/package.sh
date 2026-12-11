@@ -19,7 +19,7 @@ done
 ## Package the worker
 source worker/venv/bin/activate
 # change in controlnet_aux/zoe/zoedepth/models/layers/attractor.py
-TAR_FILE=worker/venv/lib/python3.10/site-packages/controlnet_aux/zoe/zoedepth/models/layers/attractor.py
+TAR_FILE=worker/venv/lib/python3.14/site-packages/controlnet_aux/zoe/zoedepth/models/layers/attractor.py
 sed -i.bak "s/@torch.jit.script/#@torch.jit.script/g" $TAR_FILE
 
 if [ "$IDENTITY" ]; then

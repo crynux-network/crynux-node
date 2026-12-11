@@ -11,6 +11,7 @@ __pycache__/
 *.egg
 nodes
 *.so
+/src/imhash*.pyd
 config/*
 !config/*example
 db/*
