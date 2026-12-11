@@ -30,7 +30,7 @@ dependencies = [
     "Pillow",
     "av==17.1.0",
 ]
-version = "3.8.1"
+version = "3.8.2"
 
 [tool.setuptools.packages.find]
 where = ["src"]
