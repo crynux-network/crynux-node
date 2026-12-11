@@ -18,7 +18,9 @@ COPY stable-diffusion-task/requirements_cuda.txt /tmp/sd_requirements_cuda.txt
 COPY gpt-task/requirements_cuda.txt /tmp/gpt_requirements_cuda.txt
 COPY crynux-worker/requirements.txt /tmp/worker_requirements.txt
 
-RUN pip install --no-cache-dir -r /tmp/sd_requirements_cuda.txt
+# Keep the CUDA PyTorch pair pinned across separate pip installs.
+RUN grep -E '^(torch|torchvision)==' /tmp/sd_requirements_cuda.txt > /tmp/pytorch_constraints.txt && \
+    pip install --no-cache-dir -r /tmp/sd_requirements_cuda.txt
 
 # gptqmodel ships as sdist: needs venv torch (no build isolation) and an explicit
 # CUDA_ARCH_LIST because docker build has no nvidia-smi / GPU.
@@ -32,13 +34,13 @@ ENV CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;10.0;10.3;12.0" \
     MAX_JOBS=2
 RUN pip install --no-cache-dir -U "setuptools<82" wheel && \
     grep -v '^gptqmodel' /tmp/gpt_requirements_cuda.txt > /tmp/gpt_reqs.txt && \
-    pip install --no-cache-dir -r /tmp/gpt_reqs.txt && \
-    pip install --no-cache-dir --no-build-isolation \
+    pip install --no-cache-dir -c /tmp/pytorch_constraints.txt -r /tmp/gpt_reqs.txt && \
+    pip install --no-cache-dir --no-build-isolation -c /tmp/pytorch_constraints.txt \
       "https://github.com/ModelCloud/GPTQModel/archive/70e3e6e1b3bd19244250053fbb17c81aa656abd2.zip"
 
 # Skip local packages; sd_task / gpt_task / crynux_worker are installed in the node image.
 RUN grep -vE '^(sd_task|gpt_task)$' /tmp/worker_requirements.txt > /tmp/worker_reqs.txt && \
-    pip install --no-cache-dir -r /tmp/worker_reqs.txt
+    pip install --no-cache-dir -c /tmp/pytorch_constraints.txt -r /tmp/worker_reqs.txt
 
 # Precompile Marlin FP16/BF16 into stable venv paths. The runtime image has no
 # nvcc; worker processes load these libraries through a site .pth import.
@@ -51,7 +53,7 @@ COPY build/docker/crynux_gptqmodel_marlin.pth /tmp/crynux_gptqmodel_marlin.pth
 RUN SITE_PACKAGES="$(python -c 'import site; print(site.getsitepackages()[0])')" && \
     cp /tmp/crynux_gptqmodel_marlin_preload.py "${SITE_PACKAGES}/crynux_gptqmodel_marlin_preload.py" && \
     cp /tmp/crynux_gptqmodel_marlin.pth "${SITE_PACKAGES}/crynux_gptqmodel_marlin.pth" && \
-    rm -f /tmp/crynux_gptqmodel_marlin_preload.py /tmp/crynux_gptqmodel_marlin.pth /tmp/sd_requirements_cuda.txt /tmp/gpt_requirements_cuda.txt /tmp/gpt_reqs.txt /tmp/worker_requirements.txt /tmp/worker_reqs.txt
+    rm -f /tmp/crynux_gptqmodel_marlin_preload.py /tmp/crynux_gptqmodel_marlin.pth /tmp/pytorch_constraints.txt /tmp/sd_requirements_cuda.txt /tmp/gpt_requirements_cuda.txt /tmp/gpt_reqs.txt /tmp/worker_requirements.txt /tmp/worker_reqs.txt
 
 FROM nvidia/cuda:13.0.3-cudnn-runtime-ubuntu22.04
 
