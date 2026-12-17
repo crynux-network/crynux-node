@@ -24,19 +24,19 @@ RUN grep -E '^(torch|torchvision)==' /tmp/sd_requirements_cuda.txt > /tmp/pytorc
 
 # gptqmodel ships as sdist: needs venv torch (no build isolation) and an explicit
 # CUDA_ARCH_LIST because docker build has no nvidia-smi / GPU.
-# Install a pinned GPTQModel main commit with its declared dependencies (same
-# pattern as the previous gptqmodel==5.6.12 install). PyPI <=7.6.0 is
-# incompatible with transformers 5.x.
 # Arch list covers Ampere through current x86_64 Blackwell targets used by
 # A100/RTX30/RTX40/H100/B200/B300/RTX50. Jetson/ARM-only caps are omitted.
 ENV CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;10.0;10.3;12.0" \
     TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;10.0;10.3;12.0" \
     MAX_JOBS=2
-RUN pip install --no-cache-dir -U "setuptools<82" wheel && \
-    grep -v '^gptqmodel' /tmp/gpt_requirements_cuda.txt > /tmp/gpt_reqs.txt && \
+RUN grep -E '^(setuptools|wheel)==' /tmp/gpt_requirements_cuda.txt > /tmp/gpt_build_reqs.txt && \
+    grep -Ev '^(setuptools|wheel)==|^gptqmodel ' /tmp/gpt_requirements_cuda.txt > /tmp/gpt_reqs.txt && \
+    grep '^gptqmodel ' /tmp/gpt_requirements_cuda.txt > /tmp/gptqmodel_reqs.txt && \
+    pip install --no-cache-dir -c /tmp/pytorch_constraints.txt -r /tmp/gpt_build_reqs.txt && \
     pip install --no-cache-dir -c /tmp/pytorch_constraints.txt -r /tmp/gpt_reqs.txt && \
     pip install --no-cache-dir --no-build-isolation -c /tmp/pytorch_constraints.txt \
-      "https://github.com/ModelCloud/GPTQModel/archive/70e3e6e1b3bd19244250053fbb17c81aa656abd2.zip"
+      -r /tmp/gptqmodel_reqs.txt && \
+    rm -f /tmp/gpt_build_reqs.txt /tmp/gptqmodel_reqs.txt
 
 # Skip local packages; sd_task / gpt_task / crynux_worker are installed in the node image.
 RUN grep -vE '^(sd_task|gpt_task)$' /tmp/worker_requirements.txt > /tmp/worker_reqs.txt && \
