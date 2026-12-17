@@ -49,8 +49,7 @@ COPY gpt-task gpt-task
 COPY crynux-worker crynux-worker
 
 WORKDIR /app/stable-diffusion-task
-RUN diffusers_requirement="$(grep '^diffusers @ ' requirements_cuda.txt)" && \
-    pip install --no-cache-dir --no-deps "$diffusers_requirement" .
+RUN pip install --no-cache-dir --no-deps .
 
 WORKDIR /app/gpt-task
 RUN pip install --no-cache-dir --no-deps .
