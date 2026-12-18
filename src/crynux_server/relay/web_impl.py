@@ -22,7 +22,7 @@ from crynux_server.models import (
     load_event,
 )
 from crynux_server.models.node import ChainNodeStatus, NodeInfo
-from crynux_server.models.task import RelayTask
+from crynux_server.models.task import InferenceTaskStatus, RelayTask
 from crynux_server.utils import get_address_from_privkey
 
 from .abc import Relay
@@ -486,17 +486,29 @@ class WebRelay(Relay):
         resp = _process_resp(resp, "nodeResume")
 
     @_web_relay_restart_pool_error
-    async def node_get_current_task(self) -> bytes:
+    async def node_get_task(
+        self, task_id_commitment: Optional[bytes] = None
+    ) -> Optional[tuple[bytes, InferenceTaskStatus]]:
+        query: Dict[str, Any] = {}
+        if task_id_commitment is not None:
+            query["task_id_commitment"] = HexBytes(task_id_commitment).to_0x_hex()
+        timestamp, signature = self.signer.sign(
+            {"action": "get_node_task", "address": self.node_address, **query}
+        )
         resp = await self.client.get(
-            f"/v1/node/{self.node_address}/task",
+            f"/v2/node/{self.node_address}/task",
+            params={**query, "timestamp": timestamp, "signature": signature},
         )
-        resp = _process_resp(resp, "getCurrentTask")
-        content = resp.json()
-        task_id_commitment = content["data"]
-        assert isinstance(task_id_commitment, str) and task_id_commitment.startswith(
-            "0x"
-        )
-        return bytes.fromhex(task_id_commitment[2:])
+        data = _process_resp(resp, "getNodeTask").json()["data"]
+        raw_id, status = data["task_id_commitment"], data["status"]
+        if raw_id is None and status is None and task_id_commitment is None:
+            return None
+        if not isinstance(raw_id, str) or not raw_id.startswith("0x") or len(raw_id) != 66:
+            raise ValueError("Invalid task commitment")
+        task_id = bytes.fromhex(raw_id[2:])
+        if len(task_id) != 32 or (task_id_commitment is not None and task_id != task_id_commitment):
+            raise ValueError("Unexpected task commitment")
+        return task_id, InferenceTaskStatus(status)
 
     @_web_relay_restart_pool_error
     async def node_update_version(self, version: str):

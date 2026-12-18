@@ -36,6 +36,7 @@ _logger = logging.getLogger(__name__)
 # Extra seconds after the relay-side task timeout before the worker
 # manager's watchdog restarts a hung worker
 EXECUTION_DEADLINE_DELAY = 10
+INVALIDATED_UPLOAD_TIMEOUT = 30
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class ExecutionOutcome:
 
 _CLOSED_STATUSES = frozenset(
     [
+        models.InferenceTaskStatus.EndInvalidated,
         models.InferenceTaskStatus.EndSuccess,
         models.InferenceTaskStatus.EndGroupSuccess,
         models.InferenceTaskStatus.EndGroupRefund,
@@ -59,10 +61,6 @@ _RUNNING_STATUSES = frozenset(
         models.InferenceTaskStatus.ParametersUploaded,
     ]
 )
-
-
-def _is_task_id_empty(task_id_commitment: bytes) -> bool:
-    return all(v == 0 for v in task_id_commitment)
 
 
 def _is_task_not_found(e: RelayError) -> bool:
@@ -136,15 +134,12 @@ class TaskReconciler(object):
 
     async def _reconcile_once(self):
         try:
-            pointer = await self.relay.node_get_current_task()
+            pointer = await self.relay.node_get_task()
         except Exception:
             self._current_task_synced = False
             raise
 
-        current: Optional[bytes] = (
-            None if _is_task_id_empty(pointer) else bytes(pointer)
-        )
-
+        current = pointer[0] if pointer is not None else None
         self._synced_task_id = current
         self._current_task_synced = True
 
@@ -154,29 +149,37 @@ class TaskReconciler(object):
 
         previous = self._tracked_task_id
         if previous is not None and previous != current:
-            await self._close_departed_task(previous)
+            if await self._close_departed_task(previous):
+                # An evidence upload may outlast the next assignment.
+                self._tracked_task_id = None
+                return
         self._tracked_task_id = current
 
-        if current is None:
+        if pointer is None:
             return
 
+        current, status = pointer
         state = await self._load_state(current)
         if self._is_closed(state):
             return
 
-        try:
-            task = await self.relay.get_task(current)
-        except RelayError as e:
-            if _is_task_not_found(e):
-                _logger.error(
-                    f"Task {current.hex()} does not exist on the relay, "
-                    "close it locally as aborted"
-                )
+        task = None
+        if (
+            status in _RUNNING_STATUSES
+            and not validate_score(state.score)
+            and current not in self._execution_outcomes
+        ):
+            try:
+                task = await self.relay.get_task(current)
+            except RelayError as e:
+                if not _is_task_not_found(e):
+                    raise
                 await self._close_task(state, models.InferenceTaskStatus.EndAborted)
                 return
-            raise
+            # The task may have advanced between the poll and the detail request.
+            status = task.status
 
-        await self._sync_state(state, task)
+        await self._sync_state(state, status, task)
         await self._apply_action(state, task)
 
     async def _load_startup_tracked_task(self) -> None:
@@ -188,23 +191,24 @@ class TaskReconciler(object):
             return
         self._tracked_task_id = bytes(latest.task_id_commitment)
 
-    # The pointer no longer refers to this task: fetch its status once by id
-    # and close it locally
-    async def _close_departed_task(self, task_id: bytes):
+    async def _close_departed_task(self, task_id: bytes) -> bool:
+        """Close the previous task and report whether this cycle attempted an upload."""
         if not await self.cache.has(task_id):
-            return
+            return False
         state = await self.cache.load(task_id)
         if self._is_closed(state):
-            return
+            return False
 
         try:
-            task = await self.relay.get_task(task_id)
-            final_status = task.status
+            snapshot = await self.relay.node_get_task(task_id)
+            if snapshot is None:
+                raise ValueError("Missing departed task status")
+            final_status = snapshot[1]
         except RelayError as e:
             if not _is_task_not_found(e):
                 raise
             final_status = models.InferenceTaskStatus.EndAborted
-        await self._close_task(state, final_status)
+        return await self._close_task(state, final_status)
 
     async def _load_state(self, task_id: bytes) -> models.InferenceTaskState:
         if await self.cache.has(task_id):
@@ -219,19 +223,19 @@ class TaskReconciler(object):
         return state
 
     async def _sync_state(
-        self, state: models.InferenceTaskState, task: models.RelayTask
+        self,
+        state: models.InferenceTaskState,
+        status: models.InferenceTaskStatus,
+        task: Optional[models.RelayTask],
     ):
-        timeout = self._task_deadline(task)
-        changed = False
-        if state.timeout != timeout:
-            state.timeout = timeout
-            changed = True
-        if state.status != task.status:
-            state.status = task.status
-            changed = True
-        if state.task_type != task.task_type:
-            state.task_type = task.task_type
-            changed = True
+        changed = state.status != status
+        state.status = status
+        if task is not None:
+            timeout = self._task_deadline(task)
+            if state.timeout != timeout or state.task_type != task.task_type:
+                state.timeout = timeout
+                state.task_type = task.task_type
+                changed = True
         if changed:
             await self.cache.dump(state)
 
@@ -244,19 +248,14 @@ class TaskReconciler(object):
         return start_timestamp + task.timeout
 
     def _is_closed(self, state: models.InferenceTaskState) -> bool:
-        if state.status in _CLOSED_STATUSES:
-            return True
-        return (
-            state.status == models.InferenceTaskStatus.EndInvalidated
-            and state.result_uploaded
-        )
+        return state.status in _CLOSED_STATUSES
 
     # Derive at most one action from the fresh relay status and the local
     # task record, per the condition-to-action table in docs/task-lifecycle.md
     async def _apply_action(
-        self, state: models.InferenceTaskState, task: models.RelayTask
+        self, state: models.InferenceTaskState, task: Optional[models.RelayTask]
     ):
-        status = task.status
+        status = state.status
         task_id = bytes(state.task_id_commitment)
 
         if status in _RUNNING_STATUSES:
@@ -265,6 +264,7 @@ class TaskReconciler(object):
                 return
             outcome = self._execution_outcomes.get(task_id)
             if outcome is None:
+                assert task is not None
                 await self._execute(state, task)
             elif outcome.kind == "invalid":
                 await self._report_error(state, outcome.error_message)
@@ -277,19 +277,10 @@ class TaskReconciler(object):
         elif status in (
             models.InferenceTaskStatus.Validated,
             models.InferenceTaskStatus.GroupValidated,
-            models.InferenceTaskStatus.EndInvalidated,
         ):
             if not state.result_uploaded:
                 await self._upload_result(state)
-            elif status == models.InferenceTaskStatus.EndInvalidated:
-                await self._close_task(state, models.InferenceTaskStatus.EndInvalidated)
-        elif status in (
-            models.InferenceTaskStatus.EndSuccess,
-            models.InferenceTaskStatus.EndGroupSuccess,
-            models.InferenceTaskStatus.EndGroupRefund,
-            models.InferenceTaskStatus.EndAborted,
-            models.InferenceTaskStatus.ErrorReported,
-        ):
+        elif status in _CLOSED_STATUSES:
             await self._close_task(state, status)
 
     async def _execute(
@@ -439,6 +430,8 @@ class TaskReconciler(object):
         if task_id is None:
             return
         try:
+            if await self.cache.has(task_id) and self._is_closed(await self.cache.load(task_id)):
+                return
             task = await self.relay.get_task(task_id)
         except Exception:
             _logger.exception(
@@ -597,17 +590,15 @@ class TaskReconciler(object):
         await self.cache.dump(state)
         _logger.info(f"Uploaded the result of task {HexBytes(task_id).to_0x_hex()}")
 
-    # Persist the final status and release the task's local resources.
-    # A closed task produces no further actions
     async def _close_task(
         self,
         state: models.InferenceTaskState,
         final_status: models.InferenceTaskStatus,
-    ):
+    ) -> bool:
+        """Persist closure and return whether an optional upload was attempted."""
         task_id = bytes(state.task_id_commitment)
 
         if final_status != models.InferenceTaskStatus.EndInvalidated:
-
             def delete_result_files(files: List[str]) -> None:
                 if len(files) > 0:
                     dirname = os.path.dirname(files[0])
@@ -624,3 +615,22 @@ class TaskReconciler(object):
             f"Task {HexBytes(task_id).to_0x_hex()} is closed locally "
             f"with status {final_status.name}"
         )
+
+        # Persist closure first so an interrupted upload is never retried on restart.
+        if (
+            final_status == models.InferenceTaskStatus.EndInvalidated
+            and not state.result_uploaded
+            and any(state.files)
+        ):
+            try:
+                with fail_after(INVALIDATED_UPLOAD_TIMEOUT):
+                    await self._upload_result(state)
+            except Exception:
+                _logger.warning(
+                    "Invalidated task %s: result upload or confirmation failed, "
+                    "skipping retry",
+                    HexBytes(task_id).to_0x_hex(),
+                    exc_info=True,
+                )
+            return True
+        return False

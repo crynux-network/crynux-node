@@ -13,12 +13,13 @@ Each reconcile cycle derives at most one action from the fresh relay task status
 | `Started` / `ParametersUploaded` | execution outcome is `TaskExecutionError` or `TaskCancelled` | Close the task locally (see section 2) |
 | `Started` / `ParametersUploaded` | valid score persisted | Submit the score |
 | `ScoreReady` | — | None; wait for validation |
-| `Validated` / `GroupValidated` / `EndInvalidated` | result-uploaded marker not set | Upload the result; set the marker on success |
+| `Validated` / `GroupValidated` | result-uploaded marker not set | Upload the result; set the marker on success |
 | `EndSuccess` / `EndGroupSuccess` / `EndGroupRefund` / `EndAborted` | — | Close the task locally |
-| `EndInvalidated` | result-uploaded marker set | Close the task locally |
+| `EndInvalidated` | recorded result files and no upload marker | Close locally, retain files and attempt one optional upload of results and checkpoint |
+| `EndInvalidated` | upload marker set or no recorded output | Close locally without uploading |
 | `ErrorReported` | error report acknowledged | Close the task locally |
 
-Closing a task locally persists its final status and releases its local resources. A closed task produces no further actions.
+Closing a task locally persists its final status. The node retains invalidated result files and deletes result files for other tasks. Later cycles skip closed tasks.
 
 The relay sets the node's current-task pointer in the same transaction that sets the task to `Started`, so the pointer never exposes a `Queued` task to the loop.
 
@@ -54,8 +55,8 @@ How failures are classified into `TaskInvalid` and `TaskExecutionError` is speci
 
 ## 2) Convergence Rules
 
-- A failed state-changing request (report error, submit score, upload result) advances nothing: the cycle ends with a log entry and the next cycle re-derives the action from fresh state. If the first request was applied and only its response was lost, the next cycle observes the already-applied status (`ErrorReported`, `ScoreReady` or later, or a post-upload status) and proceeds; the rejected duplicate needs no resolution logic.
-- `EndInvalidated` does not change after the result upload, so upload completion for it is recorded solely by the local result-uploaded marker.
+- A failed required request (report error, submit score, upload validated result) advances nothing: the cycle ends with a log entry and the next cycle re-derives the action from fresh state. If the first request was applied and only its response was lost, the next cycle observes the already-applied status (`ErrorReported`, `ScoreReady` or later, or a post-upload status) and proceeds; the rejected duplicate needs no resolution logic.
+- `EndInvalidated` is terminal regardless of upload success. Whether observed on the current task or by ID after a pointer change, the node MUST persist closure before attempting the optional upload. The optional upload has a 30-second timeout. Only a confirmed success sets the upload marker. The node MUST log failures and MUST NOT retry after timeout, failure, interruption or restart. After an attempt, poll again before processing the next assignment. A parameter error produces no files and MUST NOT trigger an empty upload.
 - A relay response that authoritatively states the task does not exist closes the task locally as `EndAborted`.
 - A task closed locally as failed (`TaskExecutionError` / `TaskCancelled` path) stays closed. The relay's current-task pointer still refers to it until the relay-side timeout abort; the loop derives no action for a closed task.
 
@@ -94,11 +95,12 @@ flowchart TD
     run -->|TaskExecutionError / TaskCancelled| closed[Close task locally]
 
     report --> errReported["Relay status: ErrorReported"] --> closed
-    submit --> scoreReady["Relay status: ScoreReady"] --> validated["Relay status: Validated / GroupValidated / EndInvalidated"]
+    submit --> scoreReady["Relay status: ScoreReady"] --> validated["Relay status: Validated / GroupValidated"]
     validated --> upload[Upload result, set uploaded marker]
-    upload --> terminal["Relay status: EndSuccess / EndGroupSuccess / EndGroupRefund<br/>or EndInvalidated with uploaded marker"]
+    upload --> terminal["Relay status: EndSuccess / EndGroupSuccess / EndGroupRefund"]
     terminal --> closed
+    scoreReady --> invalidated["EndInvalidated: persist closure, then attempt optional upload once"]
     aborted["Relay status: EndAborted (relay timeout)"] --> closed
 ```
 
-Terminal relay statuses are `EndSuccess`, `EndGroupSuccess`, `EndGroupRefund`, `EndAborted`, `ErrorReported` (after the error report), and `EndInvalidated` (after the invalidated result upload).
+Terminal relay statuses are `EndSuccess`, `EndGroupSuccess`, `EndGroupRefund`, `EndAborted`, `ErrorReported` (after the error report), and `EndInvalidated`.

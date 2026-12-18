@@ -30,6 +30,8 @@ The Node MUST report the following cases:
 | No report | The entire Node process is forcibly terminated and cannot reliably persist a report | None | Relay closes the unfinished Task through timeout |
 | No error | The operator requests a normal Node Stop | None | The Node enters PendingQuit and finishes its current Task before stopping |
 
+If the tracked Task is already closed locally, a TaskSystem interruption MUST NOT fetch its Task Args or create a Task execution diagnostic. This includes interruptions during the optional result upload after invalidation.
+
 Background model pre-download jobs MUST NOT create Task error reports because they do not belong to a Relay Task.
 
 Warnings and error log messages that do not correspond to a raised exception or an interrupted Relay Task MUST NOT create reports.

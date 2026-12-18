@@ -2,7 +2,7 @@ import json
 import httpx
 import pytest
 
-from crynux_server.models import InMemoryModel, ModelFileEntry
+from crynux_server.models import InMemoryModel, InferenceTaskStatus, ModelFileEntry
 from crynux_server.relay.exceptions import RelayError
 from crynux_server.relay.web_impl import WebRelay
 from crynux_server.task.error_report import TaskErrorReport
@@ -60,7 +60,7 @@ async def test_transport_error_propagates_without_retry():
     relay = make_relay(handler)
     try:
         with pytest.raises(httpx.ConnectError):
-            await relay.node_get_current_task()
+            await relay.node_get_task()
         assert calls == 1
     finally:
         await relay.client.aclose()
@@ -397,3 +397,47 @@ async def test_node_report_in_memory_model(with_model):
         "timestamp": 1784851234,
         "signature": "0x" + "01" * 65,
     }
+
+
+@pytest.mark.parametrize("specific,idle", [(False, True), (False, False), (True, False)])
+async def test_node_task_status(specific, idle):
+    task_hex = "0x" + TASK_ID.hex()
+
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == f"/v2/node/{relay.node_address}/task"
+        params = request.url.params
+        signed = {"address": relay.node_address, "action": "get_node_task"}
+        if specific:
+            assert params["task_id_commitment"] == task_hex
+            signed["task_id_commitment"] = task_hex
+        else:
+            assert "task_id_commitment" not in params
+        _, signature = relay.signer.sign(signed, int(params["timestamp"]))
+        assert params["signature"] == signature
+        data = {
+            "task_id_commitment": None if idle else task_hex,
+            "status": None if idle else 4,
+        }
+        return httpx.Response(200, json={"data": data})
+
+    relay = make_relay(handler)
+    try:
+        result = await relay.node_get_task(TASK_ID if specific else None)
+        expected = None if idle else (TASK_ID, InferenceTaskStatus.ScoreReady)
+        assert result == expected
+    finally:
+        await relay.client.aclose()
+
+
+async def test_node_task_rejects_wrong_departed_id():
+    def handler(request):
+        data = {"task_id_commitment": "0x" + "02" * 32, "status": 8}
+        return httpx.Response(200, json={"data": data})
+
+    relay = make_relay(handler)
+    try:
+        with pytest.raises(ValueError, match="Unexpected task commitment"):
+            await relay.node_get_task(TASK_ID)
+    finally:
+        await relay.client.aclose()

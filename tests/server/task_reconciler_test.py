@@ -67,6 +67,7 @@ class FakeRelay:
         self.statuses: Dict[bytes, models.InferenceTaskStatus] = {}
         self.calls = Counter()
         self.submitted_execution_dtypes = []
+        self.upload_attempts = []
         self._next_errors: Dict[str, Exception] = {}
         # When True, a state-changing request applies its effect before
         # raising the injected error (response lost after a successful write)
@@ -83,9 +84,16 @@ class FakeRelay:
                 applied()
             raise exc
 
-    async def node_get_current_task(self) -> bytes:
-        self._enter("node_get_current_task")
-        return self.pointer if self.pointer is not None else bytes(32)
+    async def node_get_task(self, task_id_commitment=None):
+        if task_id_commitment is None:
+            self._enter("node_get_current_task")
+            if self.pointer is None:
+                return None
+            return self.pointer, self.statuses[self.pointer]
+        self._enter("get_task_status")
+        if task_id_commitment not in self.statuses:
+            raise RelayError(400, "getNodeTask", TASK_NOT_FOUND_MSG)
+        return task_id_commitment, self.statuses[task_id_commitment]
 
     async def get_task(self, task_id_commitment: bytes) -> models.RelayTask:
         self._enter("get_task")
@@ -127,6 +135,7 @@ class FakeRelay:
             if self.statuses[task_id] != models.InferenceTaskStatus.EndInvalidated:
                 self.statuses[task_id] = models.InferenceTaskStatus.EndSuccess
 
+        self.upload_attempts.append((task_id, file_paths, checkpoint_dir))
         self._enter("upload_task_result", apply)
         apply()
 
@@ -244,6 +253,7 @@ async def test_happy_path():
     state = await reconciler.cache.load(TASK_ID_1)
     assert state.status == models.InferenceTaskStatus.EndSuccess
 
+    assert relay.calls["get_task"] == 1
     # A closed task produces no further actions
     get_task_calls = relay.calls["get_task"]
     await cycle(reconciler)
@@ -667,8 +677,8 @@ async def test_pointer_moves_to_new_task():
     get_task_calls = relay.calls["get_task"]
 
     await cycle(reconciler)
-    # One status fetch closed the old task, one served the new task's cycle
-    assert relay.calls["get_task"] == get_task_calls + 2
+    assert relay.calls["get_task_status"] == 1
+    assert relay.calls["get_task"] == get_task_calls + 1
     state1 = await reconciler.cache.load(TASK_ID_1)
     assert state1.status == models.InferenceTaskStatus.EndSuccess
     # The new task is picked up in the same cycle
@@ -688,20 +698,21 @@ async def test_pointer_cleared_closes_old_task():
     get_task_calls = relay.calls["get_task"]
 
     await cycle(reconciler)
-    assert relay.calls["get_task"] == get_task_calls + 1
+    assert relay.calls["get_task"] == get_task_calls
     state = await reconciler.cache.load(TASK_ID_1)
     assert state.status == models.InferenceTaskStatus.EndAborted
 
     # Subsequent empty-pointer cycles derive no action
     await cycle(reconciler)
     await cycle(reconciler)
-    assert relay.calls["get_task"] == get_task_calls + 1
+    assert relay.calls["get_task"] == get_task_calls
 
 
 async def test_task_not_found_closes_task_as_aborted():
     relay = FakeRelay()
     relay.pointer = TASK_ID_1
-    # No status entry: the relay authoritatively answers task not found
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    relay.fail_next("get_task", RelayError(400, "getTask", TASK_NOT_FOUND_MSG))
     reconciler = make_reconciler(relay)
 
     await cycle(reconciler)
@@ -766,6 +777,7 @@ async def test_restart_recovery_with_persisted_score_skips_execution():
     await cycle(reconciler)
     assert reconciler.execute_calls == 0
     assert relay.calls["submit_task_score"] == 1
+    assert relay.calls["get_task"] == 0
 
 
 async def test_restart_recovery_without_score_reexecutes():
@@ -807,7 +819,8 @@ async def test_startup_latest_open_closed_when_pointer_empty():
     assert state.status == models.InferenceTaskStatus.EndSuccess
     assert reconciler._startup_tracked_loaded
     assert reconciler._tracked_task_id is None
-    assert relay.calls["get_task"] == 1
+    assert relay.calls["get_task_status"] == 1
+    assert relay.calls["get_task"] == 0
     assert reconciler.execute_calls == 0
 
 
@@ -831,7 +844,8 @@ async def test_startup_latest_open_closed_when_pointer_points_elsewhere():
     previous = await cache.load(TASK_ID_1)
     assert previous.status == models.InferenceTaskStatus.EndAborted
     assert reconciler.execute_calls == 1
-    assert relay.calls["get_task"] == 2
+    assert relay.calls["get_task_status"] == 1
+    assert relay.calls["get_task"] == 1
     current = await cache.load(TASK_ID_2)
     assert current.status == models.InferenceTaskStatus.Started
     assert current.score == VALID_SCORE
@@ -869,7 +883,8 @@ async def test_startup_seed_deferred_until_pointer_succeeds():
     assert reconciler.current_task_synced
     assert reconciler.current_task_id is None
     assert reconciler._tracked_task_id is None
-    assert relay.calls["get_task"] == 1
+    assert relay.calls["get_task_status"] == 1
+    assert relay.calls["get_task"] == 0
     state = await cache.load(TASK_ID_1)
     assert state.status == models.InferenceTaskStatus.EndAborted
 
@@ -920,6 +935,178 @@ async def test_startup_closed_latest_does_not_seed_tracked():
     assert state.status == models.InferenceTaskStatus.EndSuccess
 
 
+@pytest.mark.parametrize("pointer", [None, TASK_ID_1, TASK_ID_2])
+async def test_invalidated_result_uploaded_once(pointer, tmp_path):
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    result = tmp_path / "output" / "0.png"
+    result.parent.mkdir()
+    result.write_bytes(b"result")
+    checkpoint = str(tmp_path / "checkpoint")
+    reconciler = make_reconciler(
+        relay, worker_result=([str(result)], VALID_SCORE, checkpoint, None)
+    )
+    await reconciler._reconcile_once()
+    await reconciler._reconcile_once()
+    assert relay.statuses[TASK_ID_1] == models.InferenceTaskStatus.ScoreReady
+
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.EndInvalidated
+    relay.statuses[TASK_ID_2] = models.InferenceTaskStatus.Started
+    relay.pointer = pointer
+    await reconciler._reconcile_once()
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert state.status == models.InferenceTaskStatus.EndInvalidated
+    assert state.result_uploaded and reconciler._is_closed(state)
+    assert result.read_bytes() == b"result"
+    assert relay.calls["get_task"] == 1
+    if pointer == TASK_ID_2:
+        # The next assignment expired while the evidence was uploading.
+        relay.pointer = None
+    await reconciler._reconcile_once()
+    assert not await reconciler.cache.has(TASK_ID_2)
+    assert relay.upload_attempts == [(TASK_ID_1, [str(result)], checkpoint)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ConnectError("offline"),
+        httpx.ReadError("response lost"),
+        FileNotFoundError("missing output"),
+        RelayError(400, "uploadTaskResult", "Wrong result files uploaded"),
+    ],
+)
+async def test_invalidated_upload_failure_does_not_retry(error):
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    for _ in range(3):
+        await reconciler._reconcile_once()
+
+    relay.pointer = TASK_ID_2
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.EndInvalidated
+    relay.statuses[TASK_ID_2] = models.InferenceTaskStatus.Started
+    relay.fail_next("upload_task_result", error)
+    await reconciler._reconcile_once()
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert state.status == models.InferenceTaskStatus.EndInvalidated
+    assert reconciler._is_closed(state) and not state.result_uploaded
+    assert not await reconciler.cache.has(TASK_ID_2)
+
+    restarted = make_reconciler(relay, cache=reconciler.cache)
+    await restarted._reconcile_once()
+    assert restarted._tracked_task_id == TASK_ID_2
+    assert restarted.execute_calls == 1
+    assert relay.upload_attempts == [(TASK_ID_1, RESULT_FILES, None)]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [models.InferenceTaskStatus.Validated, models.InferenceTaskStatus.GroupValidated],
+)
+async def test_required_upload_still_retries(status):
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    await reconciler._reconcile_once()
+    await reconciler._reconcile_once()
+    relay.statuses[TASK_ID_1] = status
+    relay.fail_next("upload_task_result", httpx.ConnectError("offline"))
+    with pytest.raises(httpx.ConnectError):
+        await reconciler._reconcile_once()
+    await reconciler._reconcile_once()
+    assert relay.calls["upload_task_result"] == 2
+    assert (await reconciler.cache.load(TASK_ID_1)).result_uploaded
+
+
+async def test_invalidated_upload_timeout_releases_next_task(monkeypatch):
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    for _ in range(3):
+        await reconciler._reconcile_once()
+
+    async def stalled_upload(task_id, files, checkpoint):
+        relay.upload_attempts.append((task_id, files, checkpoint))
+        await sleep(1)
+        pytest.fail("Optional upload was not cancelled")
+
+    monkeypatch.setattr(reconciler_module, "INVALIDATED_UPLOAD_TIMEOUT", 0.02)
+    monkeypatch.setattr(relay, "upload_task_result", stalled_upload)
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.EndInvalidated
+    relay.pointer = TASK_ID_2
+    relay.statuses[TASK_ID_2] = models.InferenceTaskStatus.Started
+    await reconciler._reconcile_once()
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert reconciler._is_closed(state) and not state.result_uploaded
+    await reconciler._reconcile_once()
+    assert reconciler._tracked_task_id == TASK_ID_2
+    assert reconciler.execute_calls == 2
+    assert len(relay.upload_attempts) == 1
+
+
+async def test_interruption_during_invalidated_upload_skips_diagnostic(monkeypatch):
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    reporter = FakeErrorReporter()
+    reconciler.error_reporter = reporter
+    for _ in range(3):
+        await reconciler._reconcile_once()
+
+    async def interrupted_upload(task_id, files, checkpoint):
+        relay.upload_attempts.append((task_id, files, checkpoint))
+        group.cancel_scope.cancel()
+        await sleep(0)
+
+    monkeypatch.setattr(relay, "upload_task_result", interrupted_upload)
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.EndInvalidated
+    relay.pointer = None
+    async with create_task_group() as group:
+        group.start_soon(reconciler._reconcile_once)
+    await reconciler.report_internal_interruption("TaskSystem failed")
+    await reconciler._reconcile_once()
+    assert len(relay.upload_attempts) == 1
+    assert relay.calls["get_task"] == 1
+    assert not reporter.reports
+
+
+async def test_interruption_during_open_task_still_reports():
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    reporter = FakeErrorReporter()
+    reconciler.error_reporter = reporter
+    relay.fail_next("get_task", httpx.ConnectError("offline"))
+    with pytest.raises(httpx.ConnectError):
+        await reconciler._reconcile_once()
+    await reconciler.report_internal_interruption("TaskSystem failed")
+    assert len(reporter.reports) == 1
+    assert reporter.reports[0]["error_type"] == "NodeTaskExecutionInterrupted"
+
+
+async def test_invalidated_error_report_has_no_result_to_upload():
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay, worker_result=TaskInvalid("invalid"))
+    await reconciler._reconcile_once()
+    await reconciler._reconcile_once()
+    assert relay.statuses[TASK_ID_1] == models.InferenceTaskStatus.ErrorReported
+    relay.pointer = None
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.EndInvalidated
+    await reconciler._reconcile_once()
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert not relay.upload_attempts and not state.result_uploaded
+    assert reconciler._is_closed(state)
+
+
 async def test_departed_close_failure_retries_before_current():
     relay = FakeRelay()
     relay.pointer = TASK_ID_2
@@ -936,7 +1123,7 @@ async def test_departed_close_failure_retries_before_current():
     )
     reconciler = make_reconciler(relay, cache=cache)
     relay.fail_next(
-        "get_task",
+        "get_task_status",
         RelayError(500, "getTask", "temporary"),
     )
 
@@ -1172,3 +1359,33 @@ async def test_run_inference_task_video_hashes_mp4_locally(
     assert len(av_hashes[0]) == 72
     assert av_hashes[0][:64] == hashes[0]
     assert task_utils.validate_score(b"".join(av_hashes))
+
+
+async def test_departed_task_removed_from_relay():
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+    reconciler = make_reconciler(relay)
+    await reconciler._reconcile_once()
+    relay.pointer = None
+    del relay.statuses[TASK_ID_1]
+    await reconciler._reconcile_once()
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert state.status == models.InferenceTaskStatus.EndAborted
+    assert relay.calls["get_task"] == 1
+
+
+async def test_status_advances_before_details_arrive():
+    relay = FakeRelay()
+    relay.pointer = TASK_ID_1
+    relay.statuses[TASK_ID_1] = models.InferenceTaskStatus.Started
+
+    async def get_task(task_id):
+        return make_relay_task(task_id, models.InferenceTaskStatus.EndAborted)
+
+    relay.get_task = get_task
+    reconciler = make_reconciler(relay)
+    await reconciler._reconcile_once()
+    assert reconciler.execute_calls == 0
+    state = await reconciler.cache.load(TASK_ID_1)
+    assert state.status == models.InferenceTaskStatus.EndAborted

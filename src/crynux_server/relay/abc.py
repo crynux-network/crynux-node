@@ -9,6 +9,7 @@ from crynux_server.models import (
     Event,
     EventType,
     InMemoryModel,
+    InferenceTaskStatus,
     ModelFileEntry,
     NodeInfo,
     RelayTask,
@@ -128,8 +129,9 @@ class Relay(ABC):
     async def node_resume(self): ...
 
     @abstractmethod
-    # returns task_id_commitment
-    async def node_get_current_task(self) -> bytes: ...
+    async def node_get_task(
+        self, task_id_commitment: Optional[bytes] = None
+    ) -> Optional[tuple[bytes, InferenceTaskStatus]]: ...
 
     @abstractmethod
     async def node_update_version(self, version: str): ...
